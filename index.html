@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Login y registro - Sistema de Autenticación Híbrido</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="page-shell">
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Bienvenido, usemons</p>
+          <h1>Inicia sesión o crea tu cuenta</h1>
+          <p class="hero-description">Accede con tu correo y contraseña, o regístrate directamente en la misma página. También puedes usar GitHub si lo prefieres.</p>
+        </div>
+
+        <div class="form-grid">
+          <article class="card">
+            <div class="card-header">
+              <p class="eyebrow">Login</p>
+              <h2>Accede ahora</h2>
+            </div>
+            <form id="loginForm" class="form-card">
+              <label for="loginEmail">Correo electrónico</label>
+              <input id="loginEmail" name="email" type="email" autocomplete="email" placeholder="pruebalogin@gmail.com" required>
+
+              <label for="loginPassword">Contraseña</label>
+              <input id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="prueba123" required>
+
+              <button type="submit">Entrar</button>
+            </form>
+            <div class="oauth-row">
+              <span>o</span>
+              <a class="oauth" href="/auth/github">Entrar con GitHub</a>
+            </div>
+            <div id="loginMessage" class="message" role="status" aria-live="polite"></div>
+          </article>
+
+          <article class="card card-secondary">
+            <div class="card-header">
+              <p class="eyebrow">Registro</p>
+              <h2>¿No tienes cuenta?</h2>
+            </div>
+            <form id="registerForm" class="form-card">
+              <label for="registerEmail">Correo electrónico</label>
+              <input id="registerEmail" name="email" type="email" autocomplete="email" placeholder="nuevo@dominio.com" required>
+
+              <label for="registerPassword">Contraseña</label>
+              <input id="registerPassword" name="password" type="password" autocomplete="new-password" placeholder="********" required>
+
+              <button type="submit">Crear cuenta</button>
+            </form>
+            <div id="registerMessage" class="message" role="status" aria-live="polite"></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="details" id="details">
+        <div class="details-card">
+          <h2>Qué incluye este proyecto</h2>
+          <ul>
+            <li>Login local con <strong>Passport Local</strong> y <strong>JWT</strong>.</li>
+            <li>Autenticación social con <strong>GitHub</strong>.</li>
+            <li>Sesiones guardadas en <strong>MongoDB</strong> mediante <code>connect-mongo</code>.</li>
+            <li>Rutas protegidas y control de roles.</li>
+          </ul>
+        </div>
+
+        <div class="details-card">
+          <h2>Endpoints principales</h2>
+          <dl>
+            <dt>POST /api/v1/auth/login</dt>
+            <dd>Login con email y contraseña.</dd>
+            <dt>POST /api/v1/auth/register</dt>
+            <dd>Registrar un nuevo usuario local.</dd>
+            <dt>GET /auth/github</dt>
+            <dd>Login social con GitHub.</dd>
+            <dt>GET /api/v1/profile</dt>
+            <dd>Ver perfil protegido por JWT.</dd>
+          </dl>
+        </div>
+      </section>
+    </main>
+
+    <script src="/auth.js"></script>
+  </body>
+</html>
