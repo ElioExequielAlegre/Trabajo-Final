@@ -8,8 +8,21 @@ const content = fs.readFileSync(readmePath, 'utf8');
 const lines = content.split(/\r?\n/);
 
 const paragraphs = [];
+let inCodeBlock = false;
 
 for (let line of lines) {
+  if (line.startsWith('```')) {
+    inCodeBlock = !inCodeBlock;
+    continue;
+  }
+
+  if (inCodeBlock) {
+    paragraphs.push(new Paragraph({
+      children: [new TextRun({ text: line, font: 'Courier New' })]
+    }));
+    continue;
+  }
+
   if (line.startsWith('# ')) {
     paragraphs.push(new Paragraph({ text: line.replace(/^# /, ''), heading: 'TITLE' }));
   } else if (line.startsWith('## ')) {
@@ -21,9 +34,6 @@ for (let line of lines) {
   } else if (line.match(/^\s+- /)) {
     const text = line.trim().replace(/^- /, '');
     paragraphs.push(new Paragraph({ text, bullet: { level: 1 } }));
-  } else if (line.startsWith('```')) {
-    // skip code fence markers
-    continue;
   } else {
     paragraphs.push(new Paragraph({ text: line }));
   }

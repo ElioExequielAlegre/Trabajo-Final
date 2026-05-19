@@ -61,74 +61,171 @@ back2/
 
 ### 3.1 Configuración de la base de datos
 
-`config/db.js` conecta con MongoDB usando `mongoose`. Si no se proporciona `MONGO_URI`, usa `mongodb://localhost:27017/authdb`.
+`config/db.js` conecta con MongoDB usando `mongoose` y se utiliza desde `app.js`:
 
-### 3.2 Sesiones
+```js
+const mongoose = require('mongoose');
+const connect = async (uri) => {
+  await mongoose.connect(uri, { useNewUrlParser: true, useUnifiedTopology: true });
+};
+module.exports = { connect };
+```
 
-`app.js` configura `express-session` con `connect-mongo`:
+En `app.js` se invoca con:
 
-- `secret`: `SESSION_SECRET` o `secret_dev` en desarrollo.
-- `saveUninitialized`: `false`.
-- `resave`: `false`.
-- Cookie: `httpOnly`, `sameSite: 'Lax'`, `secure` solo en producción.
+```js
+db.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/authdb').catch(err => {
+  console.error('Mongo connection error', err);
+  process.exit(1);
+});
+```
 
-### 3.3 Passport
+### 3.2 Sesiones y Passport
 
-`config/passport.js` inicializa dos estrategias:
+`app.js` configura la sesión con `connect-mongo`, habilita `httpOnly` y `sameSite: 'Lax'`, y carga Passport:
 
-- `localStrategy.js`: autentica usuarios con correo y contraseña.
-- `githubStrategy.js`: activa GitHub solo si `GITHUB_ID`, `GITHUB_SECRET` y `GITHUB_CALLBACK` existen.
+```js
+app.use(session({
+  secret: process.env.SESSION_SECRET || 'secret_dev',
+  resave: false,
+  saveUninitialized: false,
+  store: MongoStore.create({ mongoUrl: process.env.MONGO_URI || 'mongodb://localhost:27017/authdb' }),
+  cookie: {
+    maxAge: 24*60*60*1000,
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: process.env.NODE_ENV === 'production'
+  }
+}));
 
-Serializa el usuario por `_id` y lo deserializa sin enviar la contraseña.
+app.use(passport.initialize());
+app.use(passport.session());
+configurePassport();
+```
 
-### 3.4 Modelo de usuario
+### 3.3 Controladores de autenticación
 
-`models/User.js` define el esquema con campos:
+`controllers/authController.js` maneja registro, login, logout y perfil.
 
-- `email` (único, obligatorio, normalizado a minúsculas)
-- `password`
-- `provider` (`local` por defecto)
-- `github` (subdocumento para OAuth)
-- `role` (`user` o `admin`)
-- `tokenVersion` para revocar JWT en logout
-- `createdAt`
+```js
+exports.register = async (req, res) => {
+  const { email, password } = req.body;
+  if (!email || !password) return res.status(400).json({ message: 'Faltan datos' });
 
-### 3.5 Controladores
+  const existing = await User.findOne({ email });
+  if (existing) return res.status(409).json({ message: 'Email ya registrado' });
 
-`controllers/authController.js` contiene:
+  const hash = await bcrypt.hash(password, 10);
+  const user = await User.create({ email, password: hash });
+  res.status(201).json({ id: user._id, email: user.email });
+};
 
-- `register`: crea un usuario con contraseña encriptada via `bcrypt`.
-- `loginCallback`: genera JWT y lo guarda en cookie `authToken`.
-- `logout`: incrementa `tokenVersion`, destruye sesión y limpia cookies.
-- `getProfile`: devuelve datos de usuario autenticado.
+exports.loginCallback = (req, res) => {
+  const user = req.user;
+  const secret = process.env.JWT_SECRET || 'secret_dev';
+  const token = jwt.sign(
+    { userId: user._id, role: user.role, tokenVersion: user.tokenVersion },
+    secret,
+    { expiresIn: '1h' }
+  );
 
-### 3.6 Rutas
+  res.cookie('authToken', token, {
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 60*60*1000
+  });
+  res.json({ token });
+};
 
-`routes/auth.js` expone:
+exports.logout = async (req, res) => {
+  const user = req.user || req.userFromJwt;
+  if (user && user._id) {
+    await User.findByIdAndUpdate(user._id, { $inc: { tokenVersion: 1 } });
+  }
+  req.logout?.();
+  req.session?.destroy(err => {
+    res.clearCookie('connect.sid');
+    res.clearCookie('authToken');
+    return res.json({ message: 'Sesión finalizada' });
+  });
+};
 
-- `POST /api/v1/auth/register`
-- `POST /api/v1/auth/login`
-- `GET /auth/github`
-- `GET /auth/github/callback`
-- `POST /api/v1/auth/logout`
+exports.getProfile = (req, res) => {
+  const user = req.user || req.userFromJwt;
+  if (!user) return res.status(401).json({ message: 'No autenticado' });
+  res.json({ id: user._id, email: user.email, role: user.role });
+};
+```
 
-También hay rutas de apoyo en `app.js`:
+### 3.4 Middleware JWT
 
-- `GET /api/v1/profile`
-- `GET /api/v1/admin`
-- `GET /api/v1/session`
-- `GET /welcome`
-- `GET /`
+`middlewares/jwtAuth.js` valida la cookie o el `Authorization: Bearer` y comprueba `tokenVersion`:
 
-### 3.7 Frontend
+```js
+module.exports = async function jwtAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.split(' ')[1] : req.cookies?.authToken;
+  if (!token) return res.status(401).json({ message: 'No autenticado' });
 
-El proyecto incluye un frontend simple en `index.html` y `public/`:
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(payload.userId).select('-password tokenVersion');
+    if (!user) return res.status(401).json({ message: 'Usuario no existe' });
+    if (payload.tokenVersion !== user.tokenVersion) return res.status(401).json({ message: 'Token revocado' });
 
-- `/`: Página de inicio con login y registro.
-- `/auth.js`: control de envíos de formularios.
-- `/styles.css`: diseño moderno y responsive.
-- `/welcome.html`: página de bienvenida tras login.
-- `/welcome.js`: carga perfil y permite logout.
+    req.userFromJwt = { userId: payload.userId, role: payload.role, tokenVersion: payload.tokenVersion };
+    req.user = user;
+    next();
+  } catch (err) {
+    return res.status(401).json({ message: 'Token inválido o expirado' });
+  }
+};
+```
+
+### 3.5 Estrategias Passport
+
+`strategies/localStrategy.js` valida correo y contraseña con `bcrypt`:
+
+```js
+passport.use(new LocalStrategy({ usernameField: 'email' },
+  async (email, password, done) => {
+    const user = await User.findOne({ email });
+    if (!user) return done(null, false, { message: 'Credenciales inválidas' });
+    if (!user.password) return done(null, false, { message: 'Use OAuth' });
+
+    const match = await bcrypt.compare(password, user.password);
+    if (!match) return done(null, false, { message: 'Credenciales inválidas' });
+    return done(null, user);
+  }
+));
+```
+
+`strategies/githubStrategy.js` crea un usuario si no existe y lo guarda como OAuth:
+
+```js
+passport.use(new GitHubStrategy({
+  clientID: process.env.GITHUB_ID,
+  clientSecret: process.env.GITHUB_SECRET,
+  callbackURL: process.env.GITHUB_CALLBACK
+}, async (accessToken, refreshToken, profile, done) => {
+  let user = await User.findOne({ 'github.id': profile.id });
+  if (!user) {
+    user = await User.create({
+      email: profile.emails?.[0]?.value || `${profile.username}@github`,
+      provider: 'github',
+      github: { id: profile.id }
+    });
+  }
+  done(null, user);
+}));
+```
+
+### 3.6 Rutas expuestas
+
+`routes/auth.js` expone los endpoints de registro, login, OAuth de GitHub y logout.
+
+También hay rutas de apoyo en `app.js` para perfil, admin, sesión y la UI de bienvenida.
 
 ## 4. Seguridad
 
@@ -167,26 +264,52 @@ El servidor soporta `.env` y, en ausencia de variables, aplica valores de desarr
 
 ### 5.1 Ejecución del servidor
 
-- `npm install` completado sin errores.
-- `npm start` arrancó correctamente.
-- El servidor escucha en `http://localhost:3000`.
+Se confirmó el arranque correcto del servidor en `http://localhost:3000`.
 
-### 5.2 Usuario de prueba
+```bash
+npm start
+```
+
+Salida de consola:
+
+```text
+> auth-hybrid-project@1.0.0 start
+> node app.js
+
+Server running on http://localhost:3000
+```
+
+### 5.2 Ejecución de tests
+
+Las pruebas automáticas de autenticación local se ejecutaron con éxito.
+
+```bash
+npm test
+```
+
+Salida de consola:
+
+```text
+> auth-hybrid-project@1.0.0 test
+> cross-env NODE_ENV=test jest --runInBand
+
+PASS  tests/auth.test.js
+  Auth routes
+    √ Register user (242 ms)
+    √ Login returns token and cookie (103 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       2 passed, 2 total
+Time:        2.892 s
+Jest did not exit one second after the test run has completed.
+```
+
+### 5.3 Usuario de prueba
 
 Se creó y probó el usuario:
 
 - Correo: `pruebalogin@gmail.com`
 - Contraseña: `prueba123`
-
-### 5.3 Prueba de login local
-
-Respuesta de login exitosa:
-
-```json
-{
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-}
-```
 
 ### 5.4 Resultado de creación/login
 
